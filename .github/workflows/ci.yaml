@@ -1,5 +1,5 @@
 name: CI Build Workflow
-description: CI Build Workflow for CloudFormation VPC Subnet Stack run by {{ github.actor }}
+description: CI Build Workflow for SSM Parameter Store run by {{ github.actor }}
 
 on:
   workflow_dispatch:
