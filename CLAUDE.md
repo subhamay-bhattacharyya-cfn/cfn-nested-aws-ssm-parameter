@@ -4,13 +4,14 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Overview
 
-This is a **CloudFormation template repository** with a single root stack template, `cloudformation/template.yaml`. The template creates one AWS Systems Manager (SSM) Parameter Store entry whose name, value, type, description, tier and policies are driven by its parameters.
+This is a **CloudFormation template repository** with a single root stack template, `cloudformation/template.yaml`. The template creates one AWS Systems Manager (SSM) Parameter Store entry that holds the S3 bucket base name for a project and environment. Its name, value, type, description, tier and policies are driven by its parameters.
 
 **Key characteristics:**
 
 - One root template (`cloudformation/template.yaml`) with no nested stacks
-- Parameter name built from `ProjectName`, `SSMParamName` and an optional `CiSuffix`; `Environment` is applied only as a tag
+- Parameter name built from `ProjectName`, `SSMParamName` and an optional `CiSuffix`; `Environment` is applied only as a tag (and is not part of the name)
 - Advanced-tier policies applied only when `Tier` is `Advanced` and `Policies` is non-empty
+- Every created parameter is tagged `ManagedBy=CloudFormation`, `Project={ProjectName}` and `Environment={Environment}`
 - Automated semantic versioning and releases
 - AWS OIDC authentication for CI/CD deployments
 
@@ -75,7 +76,23 @@ The created parameter's name is:
 /{ProjectName}/{SSMParamName}-{CiSuffix}     # when CiSuffix is non-empty
 ```
 
-The `Name` property uses `Fn::If` on the `HasCiSuffix` condition to choose between the two forms.
+The `Name` property uses `Fn::If` on the `HasCiSuffix` condition to choose between the two forms. The `ParameterName` output repeats the same `Fn::If` logic, so keep the two in step when changing the name.
+
+### Parameter Constraints
+
+| Parameter | Constraint |
+| --- | --- |
+| `ProjectName` | Default `cfn-nested`; 1–20 chars; `^[a-z0-9-]+$` |
+| `Environment` | Default `devl`; `^[a-z0-9-]+$` |
+| `SSMParamName` | Default `test_name`; 1–20 chars; `^[a-z0-9_]+$` |
+| `ParamType` | `String` or `StringList` (default `String`) |
+| `SSMParamValue` | Default `ssm_param`; 1–4096 chars |
+| `SSMParamDescription` | Default `SSM parameter storing the bucket base name`; max 1024 chars |
+| `CiSuffix` | Default empty; `^[a-z0-9-]*$` |
+| `Tier` | `Standard`, `Advanced` or `Intelligent-Tiering` (default `Standard`) |
+| `Policies` | Default JSON array of Expiration, ExpirationNotification and NoChangeNotification policies |
+
+Parameters are grouped in the console via `AWS::CloudFormation::Interface` metadata: "Common Configuration" (`ProjectName`, `Environment`), "Bucket Configuration" (`SSMParamName`, `ParamType`, `SSMParamValue`, `SSMParamDescription`) and "Advanced Configuration" (`CiSuffix`, `Tier`, `Policies`).
 
 ### Parameter Types and Tiers
 
@@ -91,17 +108,20 @@ No KMS key parameter exists. `AWS::SSM::Parameter` cannot create `SecureString` 
 
 ### `cloudformation/template.yaml`
 
-**Purpose:** Creates one `AWS::SSM::Parameter` and exposes its name and value as outputs.
+**Purpose:** Creates one `AWS::SSM::Parameter` (logical ID `SSMParameter`) and exposes its ARN, name and value as outputs.
 
 **Parameters:** `ProjectName`, `Environment`, `SSMParamName`, `ParamType`, `SSMParamValue`, `SSMParamDescription`, `CiSuffix`, `Tier`, `Policies`.
 
 **Conditions:** `HasCiSuffix`, `IsAdvancedTier`, `HasPolicies`, `HasAdvancedPolicies`.
 
-**Outputs:** `ParameterName`, `ParameterValue`.
+**Outputs:** `ParameterArn` (built from partition, region, account and the parameter), `ParameterName`, `ParameterValue`.
 
-**Resource metadata:** `SSMParameter` has a `com.aws.cloudformation.Context` block that records its purpose and the requirement that the name be unique within the account and region.
+**Resource metadata:** `SSMParameter` has a `com.aws.cloudformation.Context` block with a `why` and a `must` entry. It records that the parameter stores the S3 bucket base name and settings under a project/environment path, and that the name must be unique within the account and region.
 
-**Known issue:** the default `Policies` value includes an `Expiration` timestamp in the past (`2020-05-13`). With `Tier=Advanced` and that default, the deploy will likely fail or the parameter will expire immediately.
+**Known issues:**
+
+- The `Environment` parameter's description says it is "used as the second SSM parameter path segment". That is wrong: the name is `/{ProjectName}/{SSMParamName}` and `Environment` is only a tag. Fix the description rather than the name, since changing the name would replace the resource.
+- The default `Policies` value includes an `Expiration` timestamp in the past (`2020-05-13`). With `Tier=Advanced` and that default, the deploy will likely fail or the parameter will expire immediately.
 
 ### `cloudformation/parameters.json`
 
